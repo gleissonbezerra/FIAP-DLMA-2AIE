@@ -1,0 +1,61 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: tpu-training-job
+  namespace: llm-namespace
+spec:
+  backoffLimit: 0 # This ensures that the Job is not retried in case of Pod failure
+  template:
+    metadata:
+      labels:
+        app: tpu-trainer
+    spec:
+      restartPolicy: Never
+      hostNetwork: true
+      volumes:
+        - name: shm-volume
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Gi
+      serviceAccountName: llm-serviceaccount
+      containers:
+      - name: tpu-container
+        image: us-central1-docker.pkg.dev/cogthings/llama-finetuning-repo/finetuning-tpu:latest
+        ports:
+        - containerPort: 8471 # Default port using which TPU VMs communicate
+        - containerPort: 8431 # Port to export TPU runtime metrics, if supported.
+        resources:
+          limits:
+            google.com/tpu: "8"
+        env:
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: hf-token-secret
+                key: token
+        args:
+          - "--tpu_topology"
+          - "2x4"
+          - "--model_name"
+          - "meta-llama/Meta-Llama-3.1-8B-Instruct"
+          - "--bucket_name"
+          - "cogthings-finetuning-lab"
+          - "--bucket_prefix"
+          - "custom-training/TPU"
+          - "--train_dataset_filename"
+          - "remo-king-pt-br-train.jsonl"
+          - "--val_dataset_filename"
+          - "remo-king-pt-br-val.jsonl"
+          - "--download_dataset_folder"
+          - "dataset"
+          - "--epochs"
+          - "3"
+          - "--batch_size"
+          - "4"
+        volumeMounts:
+          - name: shm-volume
+            mountPath: /dev/shm
+      nodeSelector:
+        iam.gke.io/gke-metadata-server-enabled: "true"
+        cloud.google.com/gke-tpu-accelerator: "tpu-v5-lite-podslice"
+        cloud.google.com/gke-tpu-topology: "2x4"
